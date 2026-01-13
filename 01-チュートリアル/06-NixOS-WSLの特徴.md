@@ -112,6 +112,243 @@ WSLg（Windows 11）でGUIアプリが使用可能：
 }
 ```
 
+## インストール直後の初期設定
+
+NixOS-WSLをインストールした直後に行うべき設定手順です。
+
+### 1. チャンネルの確認と更新
+
+```bash
+# 現在のチャンネルを確認
+sudo nix-channel --list
+
+# チャンネルを更新
+sudo nix-channel --update
+```
+
+### 2. 初回リビルド
+
+```bash
+# 初回のシステムリビルド
+sudo nixos-rebuild switch
+```
+
+### 3. デフォルトユーザーの確認
+
+初期状態ではユーザーは `nixos` です。必要に応じて変更：
+
+```nix
+{
+  wsl.defaultUser = "yourname";
+
+  users.users.yourname = {
+    isNormalUser = true;
+    extraGroups = [ "wheel" ];  # sudoを使用可能に
+  };
+}
+```
+
+### 4. 基本的な開発ツールの導入
+
+```nix
+{
+  environment.systemPackages = with pkgs; [
+    git
+    curl
+    wget
+    vim
+  ];
+}
+```
+
+### 5. タイムゾーンとロケールの設定
+
+```nix
+{
+  time.timeZone = "Asia/Tokyo";
+
+  i18n.defaultLocale = "ja_JP.UTF-8";
+  i18n.extraLocaleSettings = {
+    LC_TIME = "ja_JP.UTF-8";
+  };
+}
+```
+
+## プロキシ環境下での設定
+
+企業ネットワークなどプロキシ環境下でNixOS-WSLを使用する場合の設定方法です。
+
+### 環境変数によるプロキシ設定
+
+#### システム全体の設定（configuration.nix）
+
+```nix
+{
+  # 環境変数でプロキシを設定
+  environment.variables = {
+    HTTP_PROXY = "http://proxy.example.com:8080";
+    HTTPS_PROXY = "http://proxy.example.com:8080";
+    NO_PROXY = "localhost,127.0.0.1,.local";
+
+    # 小文字版も設定（一部ツールで必要）
+    http_proxy = "http://proxy.example.com:8080";
+    https_proxy = "http://proxy.example.com:8080";
+    no_proxy = "localhost,127.0.0.1,.local";
+  };
+}
+```
+
+#### 認証付きプロキシの場合
+
+```nix
+{
+  environment.variables = {
+    HTTP_PROXY = "http://username:password@proxy.example.com:8080";
+    HTTPS_PROXY = "http://username:password@proxy.example.com:8080";
+    # ...
+  };
+}
+```
+
+**注意**: パスワードに特殊文字が含まれる場合はURLエンコードが必要です。
+
+### Nix専用のプロキシ設定
+
+Nixデーモンのプロキシ設定：
+
+```nix
+{
+  nix.settings = {
+    # substituter（バイナリキャッシュ）へのアクセス用
+    proxy = "http://proxy.example.com:8080";
+  };
+}
+```
+
+### Git のプロキシ設定
+
+```nix
+{
+  programs.git = {
+    enable = true;
+    config = {
+      http = {
+        proxy = "http://proxy.example.com:8080";
+      };
+      https = {
+        proxy = "http://proxy.example.com:8080";
+      };
+    };
+  };
+}
+```
+
+または、ユーザー単位で設定：
+
+```bash
+git config --global http.proxy http://proxy.example.com:8080
+git config --global https.proxy http://proxy.example.com:8080
+```
+
+### curlのプロキシ設定
+
+```nix
+{
+  environment.etc."curlrc".text = ''
+    proxy = "http://proxy.example.com:8080"
+  '';
+}
+```
+
+### wgetのプロキシ設定
+
+```nix
+{
+  environment.etc."wgetrc".text = ''
+    http_proxy = http://proxy.example.com:8080
+    https_proxy = http://proxy.example.com:8080
+    use_proxy = on
+  '';
+}
+```
+
+### プロキシ設定の完全な例
+
+```nix
+{ config, pkgs, ... }:
+
+let
+  proxyServer = "http://proxy.example.com:8080";
+  noProxy = "localhost,127.0.0.1,.local";
+in
+{
+  imports = [
+    <nixos-wsl/modules>
+  ];
+
+  wsl = {
+    enable = true;
+    defaultUser = "dev";
+  };
+
+  # システム全体のプロキシ環境変数
+  environment.variables = {
+    HTTP_PROXY = proxyServer;
+    HTTPS_PROXY = proxyServer;
+    NO_PROXY = noProxy;
+    http_proxy = proxyServer;
+    https_proxy = proxyServer;
+    no_proxy = noProxy;
+  };
+
+  # Nixデーモンのプロキシ
+  nix.settings.proxy = proxyServer;
+
+  # Git設定
+  programs.git = {
+    enable = true;
+    config = {
+      http.proxy = proxyServer;
+      https.proxy = proxyServer;
+    };
+  };
+
+  system.stateVersion = "24.05";
+}
+```
+
+### プロキシ設定のトラブルシューティング
+
+#### 接続テスト
+
+```bash
+# 環境変数の確認
+env | grep -i proxy
+
+# 接続テスト
+curl -v https://cache.nixos.org
+```
+
+#### よくある問題
+
+| 症状 | 原因 | 解決策 |
+|-----|------|--------|
+| `Connection refused` | プロキシURLが間違っている | URLとポートを確認 |
+| `407 Proxy Authentication Required` | 認証情報が不足 | ユーザー名/パスワードを追加 |
+| `SSL certificate problem` | プロキシがSSLを中継 | 証明書の設定を確認 |
+
+#### SSL証明書の問題（企業プロキシ）
+
+企業プロキシがSSL通信を中継している場合、CA証明書の追加が必要：
+
+```nix
+{
+  security.pki.certificateFiles = [
+    /path/to/corporate-ca.crt
+  ];
+}
+```
+
 ## 設定の適用
 
 ```bash
